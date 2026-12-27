@@ -2,7 +2,8 @@ import os, json, time, html, sqlite3, threading, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["BOT_TOKEN"]
-ADMIN = int(os.environ["ADMIN_ID"])
+ADMINS = [int(x) for x in (os.getenv("ADMIN_IDS") or os.environ["ADMIN_ID"]).split(",")]
+ADMIN = ADMINS[0]  # hozir ishlayotgan admin
 db = sqlite3.connect(os.getenv("DB_PATH", "bot.db"), isolation_level=None)
 db.executescript("""
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, balance INTEGER DEFAULT 0);
@@ -170,6 +171,11 @@ def admin_input(msg, step, extra):
         send(uid, f"💰 Balansingiz o‘zgardi: {fmt(amount)} so‘m")
     if step != "bc": send(ADMIN, "✅ Saqlandi")
 
+def as_admin(uid):
+    global ADMIN
+    if uid in ADMINS: ADMIN = uid
+    return uid in ADMINS
+
 def on_callback(c):
     uid, data = c["from"]["id"], c["data"]
     uname = c["from"].get("username")
@@ -178,7 +184,7 @@ def on_callback(c):
     q("UPDATE users SET username=? WHERE id=?", uname, uid)
     state.pop(uid, None) if not data.startswith("buy:ok") else None
     if data.startswith(("a:", "ord:", "pay:")):
-        if uid != ADMIN: return
+        if not as_admin(uid): return
         if data.startswith("a:"): return admin_click(data)
         kind, i, res = data.split(":"); i = int(i)
         if kind == "ord":
@@ -219,7 +225,7 @@ def on_callback(c):
             return send(uid, "❗ Balans yetarli emas", [[btn("💳 Hisobni to‘ldirish", "topup")]])
         oid = db.execute("INSERT INTO orders(uid,name,target,price) VALUES(?,?,?,?)", (uid, name, target, shown)).lastrowid
         send(uid, f"⏳ Buyurtma #{oid} qabul qilindi. Tez orada yuboriladi.")
-        send(ADMIN, f"🛒 Buyurtma #{oid}\n{esc(name)}\nKimga: {esc(target)}\nXaridor: <code>{uid}</code>\nSumma: {fmt(shown)}",
+        for a in ADMINS: send(a, f"🛒 Buyurtma #{oid}\n{esc(name)}\nKimga: {esc(target)}\nXaridor: <code>{uid}</code>\nSumma: {fmt(shown)}",
              [[btn("✅ Bajarildi", f"ord:{oid}:y"), btn("❌ Bekor qilish", f"ord:{oid}:n")]])
     elif data == "top":
         rows = q("""SELECT u.username, SUM(o.price) s FROM orders o JOIN users u ON u.id=o.uid
@@ -245,10 +251,10 @@ def on_message(m):
         return
     if t == "/admin":
         state.pop(uid, None)
-        if uid == ADMIN: admin_panel()
+        if as_admin(uid): admin_panel()
         return
     step, extra = state.get(uid, (None, None))
-    if uid == ADMIN and step in ("bc", "add", "set", "card", "sub", "promo", "bal", "otziv"):
+    if step in ("bc", "add", "set", "card", "sub", "promo", "bal", "otziv") and as_admin(uid):
         try:
             admin_input(m, step, extra); state.pop(uid, None)
         except (ValueError, AssertionError):
@@ -272,7 +278,7 @@ def on_message(m):
         if "photo" not in m: return send(uid, "Chekni rasm qilib yuboring")
         pid = db.execute("INSERT INTO pays(uid,amount) VALUES(?,?)", (uid, extra)).lastrowid
         state.pop(uid)
-        api("sendPhoto", chat_id=ADMIN, photo=m["photo"][-1]["file_id"],
+        for a in ADMINS: api("sendPhoto", chat_id=a, photo=m["photo"][-1]["file_id"],
             caption=f"💳 To‘lov #{pid}\nID: {uid}\nSumma: {fmt(extra)}",
             reply_markup={"inline_keyboard": [[btn("✅ Tasdiqlash", f"pay:{pid}:y"), btn("❌ Rad etish", f"pay:{pid}:n")]]})
         send(uid, "⏳ Chek adminga yuborildi")
