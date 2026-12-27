@@ -26,6 +26,44 @@ if not one("SELECT 1 FROM items"):
     start += [("premium", f"{m} oylik", 0) for m in (3, 6, 12)]  # 0 = narx hali qo'yilmagan
     db.executemany("INSERT INTO items(cat,name,price) VALUES(?,?,?)", start)
 
+AMOUNTS = (50, 75, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000)
+MORE = (400, 600, 700, 800, 1500, 2500, 5000, 10000)  # "Yoyish" tugmasi
+for n in AMOUNTS:
+    if not one("SELECT 1 FROM items WHERE cat='stars' AND name=?", f"{n} Stars"):
+        q("INSERT INTO items(cat,name,price) VALUES('stars',?,?)", f"{n} Stars", n * 200)
+
+def rate():
+    r = one("SELECT v FROM settings WHERE k='rate'")
+    return int(r[0]) if r else 200
+
+def product(i):  # manfiy i = qo‘lda kiritilgan Stars soni
+    if i < 0: return (f"{-i} Stars", -i * rate(), "stars")
+    return one("SELECT name,price,cat FROM items WHERE id=? AND active=1", i)
+
+def ask_target(uid, i):
+    r = product(i)
+    if not r or not r[1]: return send(uid, "Bu mahsulot hozircha sotuvda emas")
+    state[uid] = ("target", i)
+    send(uid, f"{esc(r[0])} — {fmt(r[1])} so‘m\n\nKimga yuborilsin? @username yozing:")
+
+def stars_screen(uid, expand=False):
+    found = {}
+    for i, name in q("SELECT id,name FROM items WHERE cat='stars' AND active=1"):
+        first = name.split()[0]
+        n = int(first) if first.isdecimal() else 10**9
+        found[(n, i)] = btn(f"⭐ {first}" if first.isdecimal() else name, f"item:{i}", "success")
+    if expand:
+        have = {n for n, _ in found}
+        for n in MORE:
+            if n not in have: found[(n, 0)] = btn(f"⭐ {n}", f"qty:{n}", "success")
+    bs = [found[k] for k in sorted(found)]
+    rows = [bs[i:i+3] for i in range(0, len(bs), 3)]
+    rows.append([btn("⬆️ Yig‘ish", "cat:stars", "success") if expand else btn("⬇️ Yoyish", "more", "success"),
+                 btn("✏️ Miqdor kiritish", "custom", "success")])
+    rows.append([btn("⬅️ Orqaga", "menu", "success")])
+    send(uid, f"✅ Stars sotib olish uchun tanlang\n⭐ Nechta Stars sotib olmoqchisiz?\n\n"
+              f"Minimal: 50 Stars\nNarx: {rate()} so‘m/Star\n\nQuyidagi tugmalardan foydalaning:", rows)
+
 def api(method, **p):
     req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/{method}",
                                  json.dumps(p).encode(), {"Content-Type": "application/json"})
@@ -91,7 +129,7 @@ def gate(uid):
 
 def admin_panel():
     labels = [("📨 Xabar yuborish", "a:bc"), ("➕ Gift tugma", "a:add:gift"), ("➕ Stars tugma", "a:add:stars"),
-              ("➕ Premium tugma", "a:add:premium"), ("✏️ Stars narxi", "a:price:stars"),
+              ("➕ Premium tugma", "a:add:premium"), ("✏️ Stars narxi", "a:price:stars"), ("⭐ 1 Star narxi", "a:rate"),
               ("✏️ Premium narxi", "a:price:premium"), ("✏️ Gift narxi", "a:price:gift"), ("📊 Statistika", "a:stat"),
               ("💳 Karta qo‘shish", "a:card"), ("📢 Majburiy obuna", "a:sub"), ("✅ Tasdiqlangan pullar", "a:paid"),
               ("👥 Balanslar", "a:bals"), ("🎟 Promokod", "a:promo"), ("💰 Balans +/−", "a:bal"),
@@ -106,7 +144,8 @@ def send_long(chat, lines):
 def admin_click(data):
     p = data.split(":")
     act = p[1]
-    ask = {"bc": "Hammaga yuboriladigan xabarni yuboring:",
+    ask = {"rate": "Miqdor kiritishda 1 Star narxini yozing (so‘m):",
+           "bc": "Hammaga yuboriladigan xabarni yuboring:",
            "card": "Karta raqami va egasini yozing:",
            "sub": "Kanal @username yuboring (bot kanalda admin bo‘lsin). O‘chirish: -@username",
            "promo": "Format: KOD SUMMA NECHTA\nMasalan: YANGI2027 5000 10",
@@ -151,6 +190,7 @@ def admin_input(msg, step, extra):
         v = int(t.replace(" ", "")); assert v >= 0
         if v: q("UPDATE items SET price=? WHERE id=?", v, extra)
         else: q("UPDATE items SET active=0 WHERE id=?", extra)
+    elif step == "rate": assert int(t) > 0; setv("rate", str(int(t)))
     elif step == "card": assert t; setv("card", t)
     elif step == "otziv": assert t.startswith("https://t.me/"); setv("otziv", t)
     elif step == "sub":
@@ -203,22 +243,22 @@ def on_callback(c):
         return send(ADMIN, f"#{i}: {'✅ tasdiqlandi' if res == 'y' else '❌ rad etildi'}")
     if not gate(uid): return
     if data == "menu": menu(uid, uname)
+    elif data in ("cat:stars", "more"): stars_screen(uid, data == "more")
+    elif data == "custom":
+        state[uid] = ("qty", None); send(uid, "Nechta Stars kerak? (50 dan 10 000 gacha)")
+    elif data.startswith("qty:"): ask_target(uid, -int(data[4:]))
     elif data.startswith("cat:"):
         cat = data[4:]
         title, style = CATS[cat]
         rows = [[btn(f"{n} — {fmt(p) + ' so‘m' if p else 'narx kutilmoqda'}", f"item:{i}", style)]
                 for i, n, p in q("SELECT id,name,price FROM items WHERE cat=? AND active=1", cat)]
         send(uid, f"{title} — tanlang:", rows + [[btn("⬅️ Orqaga", "menu", style)]])
-    elif data.startswith("item:"):
-        r = one("SELECT price FROM items WHERE id=? AND active=1", int(data[5:]))
-        if not r or not r[0]: return send(uid, "Bu mahsulot hozircha sotuvda emas")
-        state[uid] = ("target", int(data[5:]))
-        send(uid, "Kimga yuborilsin? @username yozing:")
+    elif data.startswith("item:"): ask_target(uid, int(data[5:]))
     elif data == "buy:ok":
         st = state.pop(uid, None)
         if not st or st[0] != "confirm": return
         item, target, shown = st[1]
-        r = one("SELECT name,price,cat FROM items WHERE id=? AND active=1", item)
+        r = product(item)
         if not r or r[1] != shown: return send(uid, "Narx o‘zgargan, qaytadan tanlang")
         name = f"{CATS[r[2]][0]}: {r[0]}"
         if db.execute("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?", (shown, uid, shown)).rowcount == 0:
@@ -254,7 +294,7 @@ def on_message(m):
         if as_admin(uid): admin_panel()
         return
     step, extra = state.get(uid, (None, None))
-    if step in ("bc", "add", "set", "card", "sub", "promo", "bal", "otziv") and as_admin(uid):
+    if step in ("bc", "add", "set", "rate", "card", "sub", "promo", "bal", "otziv") and as_admin(uid):
         try:
             admin_input(m, step, extra); state.pop(uid, None)
         except (ValueError, AssertionError):
@@ -262,13 +302,17 @@ def on_message(m):
         return
     if not gate(uid): return
     if step == "target":
-        r = one("SELECT name,price FROM items WHERE id=? AND active=1", extra)
+        r = product(extra)
         name = t.lstrip("@")
         if not r or not (4 <= len(name) <= 32 and name.replace("_", "").isalnum()):
             return send(uid, "❗ To‘g‘ri @username yozing")
         state[uid] = ("confirm", (extra, "@" + name, r[1]))
         send(uid, f"{esc(r[0])}\nKimga: @{name}\nNarxi: {fmt(r[1])} so‘m\n\nTasdiqlaysizmi?",
              [[btn("✅ Tasdiqlash", "buy:ok", "success"), btn("❌ Bekor", "menu")]])
+    elif step == "qty":
+        v = t.replace(" ", "")
+        if not (v.isdecimal() and 50 <= int(v) <= 10000): return send(uid, "❗ 50 dan 10 000 gacha son yozing")
+        ask_target(uid, -int(v))
     elif step == "amount":
         v = t.replace(" ", "")
         if not (v.isdecimal() and 1000 <= int(v) <= 10_000_000): return send(uid, "❗ 1 000 dan 10 000 000 gacha son yozing")
@@ -296,11 +340,14 @@ def on_message(m):
 def health():  # Render Web Service uchun
     class H(BaseHTTPRequestHandler):
         def do_GET(s): s.send_response(200); s.end_headers(); s.wfile.write(b"ok")
+        def do_HEAD(s): s.send_response(200); s.end_headers()  # UptimeRobot HEAD yuboradi
         def log_message(s, *a): pass
     HTTPServer(("0.0.0.0", int(os.environ["PORT"])), H).serve_forever()
 
 def main():
     if os.getenv("PORT"): threading.Thread(target=health, daemon=True).start()
+    api("setMyCommands", commands=[{"command": "start", "description": "Botni ishga tushirish"}])
+    api("setChatMenuButton", menu_button={"type": "commands"})
     offset = 0
     while True:
         for u in api("getUpdates", offset=offset, timeout=50) or []:
