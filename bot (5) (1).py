@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS promos(code TEXT PRIMARY KEY, amount INTEGER, uses IN
 CREATE TABLE IF NOT EXISTS used(code TEXT, uid INTEGER, PRIMARY KEY(code, uid));
 """)
 q = lambda sql, *a: db.execute(sql, a).fetchall()
+if "icon" not in [c[1] for c in q("PRAGMA table_info(items)")]:
+    q("ALTER TABLE items ADD COLUMN icon TEXT")
 def one(sql, *a):
     r = q(sql, *a)
     return r[0] if r else None
@@ -48,10 +50,10 @@ def ask_target(uid, i):
 
 def stars_screen(uid, expand=False):
     found = {}
-    for i, name in q("SELECT id,name FROM items WHERE cat='stars' AND active=1"):
+    for i, name, icon in q("SELECT id,name,icon FROM items WHERE cat='stars' AND active=1"):
         first = name.split()[0]
         n = int(first) if first.isdecimal() else 10**9
-        found[(n, i)] = btn(f"⭐ {first}" if first.isdecimal() else name, f"item:{i}", "success")
+        found[(n, i)] = with_icon(btn((first if icon else f"⭐ {first}") if first.isdecimal() else name, f"item:{i}", "success"), icon)
     if expand:
         have = {n for n, _ in found}
         for n in MORE:
@@ -87,7 +89,25 @@ def btn(text, data=None, style="danger", url=None):
 def send(chat, text, rows=None):
     p = dict(chat_id=chat, text=text, parse_mode="HTML")
     if rows: p["reply_markup"] = {"inline_keyboard": rows}
-    return api("sendMessage", **p)
+    res = api("sendMessage", **p)
+    if res is None and rows and any("icon_custom_emoji_id" in b for r in rows for b in r):
+        for r in rows:  # premium emoji rad etilsa, ikonkasiz yuboramiz
+            for b in r: b.pop("icon_custom_emoji_id", None)
+        res = api("sendMessage", **p)
+    return res
+
+def with_icon(b, icon):
+    if icon: b["icon_custom_emoji_id"] = icon
+    return b
+
+def take_icon(msg):  # birinchi premium emojini matndan ajratib oladi
+    text = msg.get("text") or ""
+    for e in msg.get("entities", []):
+        if e["type"] == "custom_emoji":
+            raw = text.encode("utf-16-le")
+            a, b = e["offset"] * 2, (e["offset"] + e["length"]) * 2
+            return (raw[:a] + raw[b:]).decode("utf-16-le").strip(), e["custom_emoji_id"]
+    return text.strip(), None
 
 esc = lambda s: html.escape(str(s))
 fmt = lambda n: f"{n:,}".replace(",", " ")
@@ -166,7 +186,7 @@ def admin_click(data):
     elif act == "rmok":
         q("UPDATE items SET active=0 WHERE id=?", int(p[2])); send(ADMIN, "✅ O‘chirildi")
     elif act == "add":
-        state[ADMIN] = ("add", p[2]); send(ADMIN, "Format: Nomi | narxi\nMasalan: 250 Stars | 50000")
+        state[ADMIN] = ("add", p[2]); send(ADMIN, "Format: Nomi | narxi\nMasalan: 250 Stars | 50000\nBoshiga premium emoji qo‘yishingiz mumkin")
     elif act == "price":
         rows = [[btn(f"{n}: {fmt(pr)}", f"a:set:{i}")] for i, n, pr in
                 q("SELECT id,name,price FROM items WHERE cat=? AND active=1", p[2])]
@@ -195,9 +215,10 @@ def admin_input(msg, step, extra):
             time.sleep(0.05)
         send(ADMIN, f"Yuborildi: {ok}")
     elif step == "add":
-        name, price = [x.strip() for x in t.split("|")]
+        text, icon = take_icon(msg)
+        name, price = [x.strip() for x in text.split("|")]
         assert name and int(price) > 0
-        q("INSERT INTO items(cat,name,price) VALUES(?,?,?)", extra, name, int(price))
+        q("INSERT INTO items(cat,name,price,icon) VALUES(?,?,?,?)", extra, name, int(price), icon)
     elif step == "set":
         v = int(t.replace(" ", "")); assert v >= 0
         if v: q("UPDATE items SET price=? WHERE id=?", v, extra)
@@ -262,8 +283,8 @@ def on_callback(c):
     elif data.startswith("cat:"):
         cat = data[4:]
         title, style = CATS[cat]
-        rows = [[btn(f"{n} — {fmt(p) + ' so‘m' if p else 'narx kutilmoqda'}", f"item:{i}", style)]
-                for i, n, p in q("SELECT id,name,price FROM items WHERE cat=? AND active=1", cat)]
+        rows = [[with_icon(btn(f"{n} — {fmt(p) + ' so‘m' if p else 'narx kutilmoqda'}", f"item:{i}", style), ic)]
+                for i, n, p, ic in q("SELECT id,name,price,icon FROM items WHERE cat=? AND active=1", cat)]
         send(uid, f"{title} — tanlang:", rows + [[btn("⬅️ Orqaga", "menu", style)]])
     elif data.startswith("item:"): ask_target(uid, int(data[5:]))
     elif data == "buy:ok":
