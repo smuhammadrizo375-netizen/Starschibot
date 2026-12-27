@@ -1,8 +1,8 @@
 import os, json, time, html, sqlite3, threading, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-TOKEN = os.environ["BOT_TOKEN"]
-ADMIN = int(os.environ["ADMIN_ID"])
+TOKEN = os.environ["9289737760:AAFpcIjRG6vn5qBNrRAbnudPOcFbfZuo0cA"]
+ADMIN = int(os.environ["8585172516"])
 db = sqlite3.connect(os.getenv("DB_PATH", "bot.db"), isolation_level=None)
 db.executescript("""
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, balance INTEGER DEFAULT 0);
