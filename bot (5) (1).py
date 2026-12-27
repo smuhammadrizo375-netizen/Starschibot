@@ -133,7 +133,7 @@ def admin_panel():
               ("✏️ Premium narxi", "a:price:premium"), ("✏️ Gift narxi", "a:price:gift"), ("📊 Statistika", "a:stat"),
               ("💳 Karta qo‘shish", "a:card"), ("📢 Majburiy obuna", "a:sub"), ("✅ Tasdiqlangan pullar", "a:paid"),
               ("👥 Balanslar", "a:bals"), ("🎟 Promokod", "a:promo"), ("💰 Balans +/−", "a:bal"),
-              ("💬 Otziv kanal", "a:otziv")]
+              ("💬 Otziv kanal", "a:otziv"), ("🗑 Tugma o‘chirish", "a:del")]
     bs = [btn(t, d) for t, d in labels]
     send(ADMIN, "🛠 Admin panel", [bs[i:i+2] for i in range(0, len(bs), 2)])
 
@@ -153,6 +153,18 @@ def admin_click(data):
            "otziv": "Otziv kanal havolasini yuboring (https://t.me/...):"}
     if act in ask:
         state[ADMIN] = (act, None); send(ADMIN, ask[act] + "\n\nBekor qilish: /start")
+    elif act == "del" and len(p) == 2:
+        send(ADMIN, "Qaysi bo‘limdan o‘chiramiz?", [[btn(v[0], f"a:del:{k}")] for k, v in CATS.items()])
+    elif act == "del":
+        rows = [[btn(f"🗑 {n}", f"a:rm:{i}")] for i, n in
+                q("SELECT id,name FROM items WHERE cat=? AND active=1", p[2])]
+        send(ADMIN, "Qaysi tugmani o‘chiramiz?" if rows else "Bu bo‘limda tugma yo‘q", rows)
+    elif act == "rm":
+        r = one("SELECT name FROM items WHERE id=? AND active=1", int(p[2]))
+        if r: send(ADMIN, f"«{esc(r[0])}» o‘chirilsinmi?",
+                   [[btn("✅ Ha, o‘chirish", f"a:rmok:{p[2]}"), btn("❌ Yo‘q", "menu")]])
+    elif act == "rmok":
+        q("UPDATE items SET active=0 WHERE id=?", int(p[2])); send(ADMIN, "✅ O‘chirildi")
     elif act == "add":
         state[ADMIN] = ("add", p[2]); send(ADMIN, "Format: Nomi | narxi\nMasalan: 250 Stars | 50000")
     elif act == "price":
